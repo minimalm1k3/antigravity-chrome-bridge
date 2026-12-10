@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Antigravity Chrome Bridge",
+  "version": "0.2.1",
+  "description": "Connects your Google Chrome browser to the Antigravity Chrome Bridge local plugin with quiet DOM automation, on-demand CDP, and instant Pause controls.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Antigravity Chrome Bridge",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background/service_worker.js",
+    "type": "module"
+  },
+  "permissions": [
+    "tabs",
+    "scripting",
+    "storage",
+    "alarms",
+    "debugger"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}

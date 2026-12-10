@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Antigravity Chrome Bridge</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <img src="../icons/icon32.png" alt="Logo" class="logo" />
+        <div>
+          <h1>Antigravity Bridge</h1>
+          <span id="status-badge" class="badge badge-off">Disconnected</span>
+        </div>
+      </div>
+      <button id="pause-btn" type="button" class="btn btn-warn">Pause</button>
+    </header>
+
+    <section class="card">
+      <div class="card-title">Hub Connection</div>
+      <div class="row">
+        <label class="field field-port">
+          <span>Port</span>
+          <input id="port-input" type="number" min="1024" max="65535" value="9224" />
+        </label>
+        <label class="field field-token">
+          <span>Auth Token (auto-paired)</span>
+          <div class="token-wrap">
+            <input id="token-input" type="password" placeholder="Auto-paired from local Hub" autocomplete="off" />
+            <button id="toggle-token-btn" type="button" class="btn-icon" title="Show/Hide token">Show</button>
+          </div>
+        </label>
+      </div>
+      <div class="actions">
+        <button id="auto-pair-btn" type="button" class="btn btn-primary">Auto-Pair</button>
+        <button id="save-connect-btn" type="button" class="btn btn-secondary">Save &amp; Reconnect</button>
+        <span id="conn-feedback" class="feedback"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-title">Access &amp; Automation Mode</div>
+      <div class="grid-2">
+        <label class="field">
+          <span>Tab Access</span>
+          <select id="access-mode-select">
+            <option value="all">All Tabs (Default)</option>
+            <option value="allowed_only">Allowed Tabs Only</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Automation</span>
+          <select id="cdp-mode-select">
+            <option value="hybrid">Hybrid (Quiet)</option>
+            <option value="always">Always CDP</option>
+          </select>
+        </label>
+      </div>
+      <div id="allow-tab-row" class="allow-row hidden">
+        <span id="active-tab-label" class="tab-label">Current tab</span>
+        <button id="allow-tab-btn" type="button" class="btn btn-secondary">Allow this tab</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-title">Blocked Domains</div>
+      <p class="hint">Built-in always blocked: <code>chrome://</code>, <code>chrome-extension://</code>, Web Store. Add custom domains (one per line, e.g. <code>*.bank.com</code>):</p>
+      <textarea id="blocked-domains-input" rows="3" placeholder="*.bank.com&#10;passwords.google.com"></textarea>
+      <div class="actions">
+        <button id="save-blocklist-btn" type="button" class="btn btn-secondary">Save Blocklist</button>
+        <button id="reset-blocklist-btn" type="button" class="btn btn-ghost">Clear Custom</button>
+        <span id="blocklist-feedback" class="feedback"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-title">Recent Activity</div>
+      <ul id="activity-list" class="activity-list">
+        <li class="empty">No commands yet.</li>
+      </ul>
+    </section>
+  </div>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

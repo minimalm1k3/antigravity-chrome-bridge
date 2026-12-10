@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "chrome-bridge": {
+      "command": "__EXE_PATH__",
+      "args": ["mcp"]
+    }
+  }
+}

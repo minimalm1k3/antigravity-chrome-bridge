@@ -1,0 +1,14 @@
+{
+  "name": "chrome-bridge",
+  "displayName": "Chrome Bridge",
+  "version": "0.2.1",
+  "repository": "https://github.com/minimalm1k3/antigravity-chrome-bridge",
+  "homepage": "https://github.com/minimalm1k3/antigravity-chrome-bridge",
+  "description": "Control your everyday Google Chrome browser directly from Antigravity with your existing tabs and logins, using a native Rust MCP bridge and MV3 extension.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "List my open Chrome tabs and summarize the active page",
+    "Open GitHub notifications in Chrome and check unread items",
+    "Take a screenshot of my active Chrome tab and inspect the UI"
+  ]
+}

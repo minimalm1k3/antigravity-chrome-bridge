@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Antigravity Chrome Bridge Extension Tests</title>
+</head>
+<body>
+  <pre id="test-results" data-status="RUNNING">Running...</pre>
+  <div id="fixture"></div>
+  <script type="module">
+    const out = document.getElementById('test-results');
+    const results = [];
+
+    async function test(name, fn) {
+      try {
+        await fn();
+        results.push({ name, ok: true });
+      } catch (err) {
+        results.push({ name, ok: false, error: err?.stack || String(err) });
+      }
+    }
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+
+    function assertEq(actual, expected, msg) {
+      const a = JSON.stringify(actual);
+      const e = JSON.stringify(expected);
+      if (a !== e) {
+        throw new Error(`${msg || 'assertEq failed'}: expected ${e}, got ${a}`);
+      }
+    }
+
+    // Task 4 tests
+    await test('blocklist blocks built-in schemes and user wildcards cleanly', async () => {
+      const { isUrlBlocked } = await import('../shared/blocklist.js');
+      assert(isUrlBlocked('chrome://settings', []) === true, 'chrome://settings');
+      assert(isUrlBlocked('chrome-extension://xyz/popup.html', []) === true, 'chrome-extension://');
+      assert(isUrlBlocked('about:blank', []) === true, 'about:blank');
+      assert(isUrlBlocked('devtools://devtools/bundled', []) === true, 'devtools://');
+      assert(isUrlBlocked('https://chromewebstore.google.com/detail/abc', []) === true, 'webstore');
+      assert(isUrlBlocked('https://my.bank.com/login', ['*.bank.com']) === true, 'wildcard subdomain');
+      assert(isUrlBlocked('https://bank.com/', ['*.bank.com']) === true, 'wildcard apex');
+      assert(isUrlBlocked('https://github.com/org/repo', ['*.bank.com']) === false, 'github allowed');
+      assert(isUrlBlocked('https://mybank.com/', ['*.bank.com']) === false, 'mybank not matched');
+      assert(isUrlBlocked('http://localhost:3000/app', ['*.bank.com']) === false, 'localhost allowed');
+    });
+
+    await test('redactTabForAgent redacts blocked and non-allowed tabs', async () => {
+      const { redactTabForAgent } = await import('../shared/blocklist.js');
+      const bankTab = { id: 1, windowId: 10, url: 'https://my.bank.com/account', title: 'My Secret Balance', active: false, pinned: false };
+      const rBlocked = redactTabForAgent(bankTab, { userBlocked: ['*.bank.com'], accessMode: 'all', allowedTabIds: new Set() });
+      assertEq(rBlocked.blocked, true);
+      assertEq(rBlocked.url, '[blocked]');
+      assertEq(rBlocked.title, '[blocked]');
+
+      const normalTab = { id: 2, windowId: 10, url: 'https://github.com/test', title: 'GitHub', active: true, pinned: false };
+      const rNotAllowed = redactTabForAgent(normalTab, { userBlocked: [], accessMode: 'allowed_only', allowedTabIds: new Set([99]) });
+      assertEq(rNotAllowed.allowed, false);
+      assertEq(rNotAllowed.url, '[not allowed]');
+      assertEq(rNotAllowed.title, '[not allowed]');
+
+      const rAllowed = redactTabForAgent(normalTab, { userBlocked: [], accessMode: 'allowed_only', allowedTabIds: new Set([2]) });
+      assertEq(rAllowed.allowed, true);
+      assertEq(rAllowed.blocked, false);
+      assertEq(rAllowed.url, 'https://github.com/test');
+      assertEq(rAllowed.title, 'GitHub');
+    });
+
+    await test('state activity ring buffer keeps newest 15 entries reverse-chronological', async () => {
+      const { pushActivityEntry } = await import('../shared/state.js');
+      let list = [];
+      for (let i = 1; i <= 20; i++) {
+        list = pushActivityEntry(list, { tool: `tool_${i}`, status: 'OK', domain: 'example.com', ts: i });
+      }
+      assertEq(list.length, 15);
+      assertEq(list[0].tool, 'tool_20');
+      assertEq(list[14].tool, 'tool_6');
+    });
+
+    await test('manifest.json defines valid MV3 permissions and module service worker', async () => {
+      const resp = await fetch('../manifest.json');
+      assert(resp.ok, 'manifest.json must exist');
+      const m = await resp.json();
+      assertEq(m.manifest_version, 3);
+      for (const perm of ['tabs', 'scripting', 'storage', 'alarms', 'debugger']) {
+        assert(m.permissions.includes(perm), `missing permission: ${perm}`);
+      }
+      assertEq(m.background.type, 'module');
+      assert(m.host_permissions.includes('<all_urls>'), 'missing <all_urls>');
+    });
+
+    // Task 5 tests
+    await test('scanFrameState discovers nested open Shadow DOM controls and ignores hidden + overlay elements', async () => {
+      const { scanFrameState, showControlOverlay, hideControlOverlay } = await import('../background/content_injected.js');
+      const fixture = document.getElementById('fixture');
+      fixture.innerHTML = '';
+
+      const lightBtn = document.createElement('button');
+      lightBtn.textContent = 'Light Save';
+      fixture.appendChild(lightBtn);
+
+      const hiddenBtn = document.createElement('button');
+      hiddenBtn.textContent = 'Hidden Button';
+      hiddenBtn.style.display = 'none';
+      fixture.appendChild(hiddenBtn);
+
+      const host = document.createElement('div');
+      const shadow = host.attachShadow({ mode: 'open' });
+      const shadowInput = document.createElement('input');
+      shadowInput.placeholder = 'Shadow Search';
+      const shadowBtn = document.createElement('button');
+      shadowBtn.textContent = 'Shadow Go';
+      shadow.appendChild(shadowInput);
+      shadow.appendChild(shadowBtn);
+      fixture.appendChild(host);
+
+      // Show active overlay and ensure closed Shadow DOM + excluded from scan
+      showControlOverlay();
+      const overlayEl = document.getElementById('__agy_chrome_bridge_overlay__');
+      assert(overlayEl !== null, 'overlay host must be mounted');
+      assert(overlayEl.shadowRoot === null, 'overlay must use closed Shadow DOM');
+
+      const snap = scanFrameState({ includeOffscreen: true, maxChars: 5000, textOffset: 0, snapshotId: 'snap-1' });
+      const labels = snap.elements.map((e) => e.label || e.text || e.placeholder);
+      assert(labels.includes('Light Save'), `Light Save missing: ${JSON.stringify(labels)}`);
+      assert(labels.includes('Shadow Go'), `Shadow Go missing: ${JSON.stringify(labels)}`);
+      assert(labels.includes('Shadow Search'), `Shadow Search missing: ${JSON.stringify(labels)}`);
+      assert(!labels.includes('Hidden Button'), 'Hidden Button must be skipped');
+      assert(!snap.text.includes('Antigravity active'), 'Overlay text must not pollute page snapshot');
+
+      hideControlOverlay();
+      assert(document.getElementById('__agy_chrome_bridge_overlay__') === null, 'overlay must unmount cleanly');
+    });
+
+    await test('performFrameAction type uses native input setter and dispatches input + change events', async () => {
+      const { scanFrameState, performFrameAction } = await import('../background/content_injected.js');
+      const fixture = document.getElementById('fixture');
+      fixture.innerHTML = '';
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.id = 'controlled-field';
+      input.value = 'old';
+      fixture.appendChild(input);
+
+      let inputFired = 0;
+      let changeFired = 0;
+      input.addEventListener('input', () => { inputFired++; });
+      input.addEventListener('change', () => { changeFired++; });
+
+      const snap = scanFrameState({ includeOffscreen: true, maxChars: 2000, textOffset: 0, snapshotId: 'snap-2' });
+      const el = snap.elements.find((e) => e.tag === 'input');
+      assert(el, 'input must be discovered');
+
+      const res = performFrameAction({
+        kind: 'type',
+        localRef: el.localRef,
+        snapshotId: 'snap-2',
+        text: 'hello react',
+        clearFirst: true,
+        submit: false,
+      });
+      assertEq(res.ok, true);
+      assertEq(input.value, 'hello react');
+      assert(inputFired >= 1, 'input event must fire');
+      assert(changeFired >= 1, 'change event must fire');
+    });
+
+    await test('translateFrameRect translates iframe-local coordinates into top viewport space', async () => {
+      const { translateFrameRect, checkRedirectPolicy } = await import('../background/dom_actions.js');
+      const translated = translateFrameRect(
+        { x: 10, y: 20, width: 100, height: 30 },
+        { x: 50, y: 80 }
+      );
+      assertEq(translated, { x: 60, y: 100, width: 100, height: 30 });
+
+      const okRes = checkRedirectPolicy('https://github.com/org/repo', ['*.bank.com']);
+      assertEq(okRes.blocked, false);
+      const blockedRes = checkRedirectPolicy('https://secure.bank.com/auth', ['*.bank.com']);
+      assertEq(blockedRes.blocked, true);
+      assertEq(blockedRes.code, 'BLOCKED_DOMAIN');
+    });
+
+    // Task 6 tests
+    await test('popup.html obeys strict MV3 CSP and renders all required controls', async () => {
+      const resp = await fetch('../popup/popup.html');
+      assert(resp.ok, 'popup.html must exist');
+      const html = await resp.text();
+      assert(!/<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?\S[\s\S]*?<\/script>/i.test(html), 'no inline script bodies allowed in MV3');
+      assert(!/\son[a-z]+\s*=/i.test(html), 'no inline on* handlers allowed in MV3');
+
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const requiredIds = [
+        'status-badge',
+        'pause-btn',
+        'port-input',
+        'token-input',
+        'save-connect-btn',
+        'access-mode-select',
+        'allow-tab-btn',
+        'cdp-mode-select',
+        'blocked-domains-input',
+        'save-blocklist-btn',
+        'activity-list',
+      ];
+      for (const id of requiredIds) {
+        assert(doc.getElementById(id) !== null, `missing required popup element #${id}`);
+      }
+    });
+
+    await test('parseBlockedDomainsInput parses whitespace and comma separated domains cleanly', async () => {
+      const { parseBlockedDomainsInput } = await import('../shared/state.js');
+      assertEq(
+        parseBlockedDomainsInput('  *.bank.com \n\n passwords.google.com ,  mail.internal.local '),
+        ['*.bank.com', 'passwords.google.com', 'mail.internal.local']
+      );
+    });
+
+    // Final Review Regression Tests (C2, I1, I2, I3, I5)
+    await test('I1: blocklist blocks trailing-dot FQDNs and blob:/filesystem: URLs', async () => {
+      const { isUrlBlocked } = await import('../shared/blocklist.js');
+      assert(isUrlBlocked('https://my.bank.com./login', ['*.bank.com']) === true, 'trailing dot subdomain');
+      assert(isUrlBlocked('https://chromewebstore.google.com./', []) === true, 'trailing dot webstore');
+      assert(isUrlBlocked('blob:https://my.bank.com/1234-5678', ['*.bank.com']) === true, 'blob: blocked domain');
+      assert(isUrlBlocked('filesystem:https://my.bank.com/temporary/a.txt', ['*.bank.com']) === true, 'filesystem: blocked domain');
+      assert(isUrlBlocked('blob:https://example.com/1234', []) === true, 'blob: scheme blocked by default');
+    });
+
+    await test('C2: waitForTabLoad waits for commit URL (no empty/stale URL) and detects navigation start', async () => {
+      const { waitForTabLoad } = await import('../background/dom_actions.js');
+      // Simulate chrome_open_tab: starts with empty url & pendingUrl, commits after 2 polls
+      let polls = 0;
+      const openTabGetter = async () => {
+        polls += 1;
+        if (polls < 3) return { id: 1, status: 'loading', url: '', pendingUrl: 'https://example.com/' };
+        return { id: 1, status: 'loading', url: 'https://example.com/' };
+      };
+      const committed = await waitForTabLoad(1, 'commit', null, {
+        maxWaitMs: 2000,
+        pollMs: 20,
+        getTab: openTabGetter,
+      });
+      assertEq(committed.url, 'https://example.com/', 'commit must wait until tab.url is populated');
+
+      // Simulate chrome_navigate from oldUrl -> redirect -> newUrl with wait_until: 'commit'
+      let navPolls = 0;
+      const navGetter = async () => {
+        navPolls += 1;
+        if (navPolls === 1) return { id: 2, status: 'complete', url: 'https://old.example/' };
+        if (navPolls === 2) return { id: 2, status: 'loading', url: 'https://old.example/', pendingUrl: 'https://new.example/' };
+        return { id: 2, status: 'loading', url: 'https://new.example/' };
+      };
+      const navCommitted = await waitForTabLoad(2, 'commit', null, {
+        maxWaitMs: 2000,
+        pollMs: 20,
+        previousUrl: 'https://old.example/',
+        getTab: navGetter,
+      });
+      assertEq(navCommitted.url, 'https://new.example/', 'navigate commit must wait until URL updates from previousUrl');
+    });
+
+    await test('I2: chrome_wait re-checks tab URL on every poll and aborts with BLOCKED_DOMAIN on mid-wait redirect', async () => {
+      const { pollWaitWithSafety } = await import('../background/dom_actions.js');
+      let ticks = 0;
+      let detached = false;
+      let errCode = null;
+      try {
+        await pollWaitWithSafety({
+          tabId: 5,
+          timeoutMs: 2000,
+          pollMs: 20,
+          userBlocked: ['*.bank.com'],
+          hasCondition: true,
+          getTab: async () => {
+            ticks += 1;
+            return { id: 5, url: ticks >= 2 ? 'https://secure.bank.com/pay' : 'https://shop.example/checkout' };
+          },
+          checkFrame: async () => ({ matched: false }),
+          onBlocked: async () => { detached = true; },
+          signal: new AbortController().signal,
+        });
+      } catch (e) {
+        errCode = e.bridgeCode;
+      }
+      assertEq(errCode, 'BLOCKED_DOMAIN', 'mid-wait redirect onto blocked domain must throw BLOCKED_DOMAIN');
+      assertEq(detached, true, 'must detach CDP on mid-wait blocked redirect');
+    });
+
+    await test('I3: trusted chrome_type rejects when focus/lookup fails instead of typing into wrong element', async () => {
+      const { assertFocusSucceeded } = await import('../background/dom_actions.js');
+      let threw = false;
+      try {
+        assertFocusSucceeded({ ok: false, error: 'Element ref expired' }, 'example.com');
+      } catch (e) {
+        threw = e.bridgeCode === 'EXECUTION_ERROR';
+      }
+      assertEq(threw, true, 'must throw EXECUTION_ERROR when trusted focus fails');
+      assertFocusSucceeded({ ok: true }, 'example.com');
+    });
+
+    await test('I5: setAlwaysCdpMode(false) detaches non-capturing tabs and detachTab clears buffers on purge', async () => {
+      const { setAlwaysCdpMode, _testRegisterSession, _testGetSession, detachTab } = await import('../background/cdp.js');
+      let detachedIds = [];
+      _testRegisterSession(77, { attached: true, alwaysCdp: true, captureActive: false, console: [{ text: 'secret' }], network: [{ url: 'https://bank.com' }] });
+      await setAlwaysCdpMode(false, async (id) => { detachedIds.push(id); });
+      assert(detachedIds.includes(77), 'disabling Always CDP must detach idle non-capturing sessions');
+
+      _testRegisterSession(88, { attached: true, alwaysCdp: false, captureActive: true, console: [{ text: 'secret' }], network: [{ url: 'https://bank.com' }] });
+      await detachTab(88, { purgeLogs: true });
+      const s88 = _testGetSession(88);
+      assertEq(s88.console.length, 0, 'purgeLogs must clear console buffer');
+      assertEq(s88.network.length, 0, 'purgeLogs must clear network buffer');
+    });
+
+    // v0.2 Browser-Agent Upgrade Tests
+    await test('v0.2: scanFrameState strips lowercase SVG and Mermaid style CSS from text', async () => {
+      const { scanFrameState } = await import('../background/content_injected.js');
+      const fixture = document.getElementById('fixture');
+      fixture.innerHTML = '<p>Real Content</p><svg><style>#graphDiv{font-family:sans-serif;}</style><text>Diagram Label</text></svg>';
+      const snap = scanFrameState({ includeOffscreen: true, maxChars: 2000, textOffset: 0, snapshotId: 'snap-svg' });
+      assert(snap.text.includes('Real Content'), 'must include real content');
+      assert(!snap.text.includes('#graphDiv'), `SVG style CSS must be stripped: ${snap.text}`);
+    });
+
+    await test('v0.2: filterElementsByQuery finds and ranks matching elements', async () => {
+      const { filterElementsByQuery } = await import('../background/dom_actions.js');
+      const els = [
+        { ref: 'e1', tag: 'a', text: 'Пространства', label: 'Пространства', href: 'https://x/spaces' },
+        { ref: 'e2', tag: 'a', text: 'Редактирование', label: 'Редактировать Наберите e', href: 'https://x/edit' },
+        { ref: 'e3', tag: 'button', text: 'Сохранить', label: 'Сохранить', role: 'button' },
+      ];
+      const matches = filterElementsByQuery(els, { query: 'редакт', limit: 10 });
+      assertEq(matches.length, 1);
+      assertEq(matches[0].ref, 'e2');
+      const byTag = filterElementsByQuery(els, { tag: 'button', limit: 10 });
+      assertEq(byTag.length, 1);
+      assertEq(byTag[0].ref, 'e3');
+    });
+
+    await test('v0.2: runBatchSteps executes steps in order and stops immediately on abort', async () => {
+      const { runBatchSteps } = await import('../background/dom_actions.js');
+      const executed = [];
+      const controller = new AbortController();
+      const out = await runBatchSteps(
+        [
+          { tool: 'click', params: { ref: 'e1' } },
+          { tool: 'type', params: { ref: 'e2', text: 'hi' } },
+          { tool: 'scroll', params: { direction: 'down' } },
+        ],
+        async (stepTool, stepParams) => {
+          executed.push(stepTool);
+          if (stepTool === 'chrome_type') controller.abort('PAUSED_BY_USER');
+          return { ok: true, stepTool, stepParams };
+        },
+        { signal: controller.signal, stopOnError: true }
+      );
+      assertEq(executed, ['chrome_click', 'chrome_type'], 'must stop before 3rd step after Pause abort');
+      assertEq(out.aborted, true);
+    });
+
+    await test('v0.2: Set-of-Marks badges and cursor animate inside closed Shadow DOM without leaking into scan', async () => {
+      const { showControlOverlay, animateCursorTo, setSomAnnotations, clearSomAnnotations, scanFrameState, hideControlOverlay } =
+        await import('../background/content_injected.js');
+      const fixture = document.getElementById('fixture');
+      fixture.innerHTML = '<button id="b1">Click Me</button>';
+      showControlOverlay();
+      const cur = animateCursorTo(120, 80, true);
+      assertEq(cur.ok, true);
+      const som = setSomAnnotations([{ ref: 'e1', rect: { x: 10, y: 10, width: 80, height: 30 } }]);
+      assertEq(som.count, 1);
+      const snap = scanFrameState({ includeOffscreen: true, maxChars: 2000, textOffset: 0, snapshotId: 'snap-som' });
+      assert(!snap.text.includes('e1'), 'SoM badges inside closed Shadow DOM must not pollute page text');
+      clearSomAnnotations();
+      hideControlOverlay();
+    });
+
+    // v0.2.1 UX & Auto-Pair Tests
+    await test('v0.2.1: CDP idle detach <= 2s and overlay fade <= 3s so banners disappear promptly', async () => {
+      const { CDP_IDLE_DETACH_MS } = await import('../background/cdp.js');
+      const { OVERLAY_FADE_MS } = await import('../background/dom_actions.js');
+      assert(CDP_IDLE_DETACH_MS <= 2000, `CDP_IDLE_DETACH_MS should be <= 2000ms, got ${CDP_IDLE_DETACH_MS}`);
+      assert(OVERLAY_FADE_MS <= 3000, `OVERLAY_FADE_MS should be <= 3000ms, got ${OVERLAY_FADE_MS}`);
+    });
+
+    await test('v0.2.1: requestAutoPairToken calls POST /pair with X-Antigravity-Bridge header and popup has #auto-pair-btn', async () => {
+      const { requestAutoPairToken } = await import('../shared/state.js');
+      let capturedUrl = '';
+      let capturedOpts = null;
+      const fakeFetch = async (url, opts) => {
+        capturedUrl = url;
+        capturedOpts = opts;
+        return {
+          ok: true,
+          json: async () => ({ token: 'a'.repeat(64), port: 9224 }),
+        };
+      };
+      const paired = await requestAutoPairToken(9224, fakeFetch);
+      assertEq(capturedUrl, 'http://127.0.0.1:9224/pair');
+      assertEq(capturedOpts.method, 'POST');
+      assertEq(capturedOpts.headers['X-Antigravity-Bridge'], 'chrome-extension');
+      assertEq(paired.token, 'a'.repeat(64));
+
+      const resp = await fetch('../popup/popup.html');
+      const doc = new DOMParser().parseFromString(await resp.text(), 'text/html');
+      assert(doc.getElementById('auto-pair-btn') !== null, 'popup.html must have #auto-pair-btn');
+    });
+
+    const failed = results.filter(r => !r.ok);
+    const status = failed.length === 0 ? 'PASS' : 'FAIL';
+    const text = results
+      .map(r => (r.ok ? `PASS: ${r.name}` : `FAIL: ${r.name}\n  ${r.error}`))
+      .join('\n') + `\n\nSummary: ${results.length - failed.length}/${results.length} passed`;
+    out.dataset.status = status;
+    out.textContent = text;
+    try {
+      await fetch('/__test_report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, text }),
+      });
+    } catch (_) {}
+  </script>
+</body>
+</html>

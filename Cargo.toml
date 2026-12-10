@@ -1,0 +1,21 @@
+[package]
+name = "antigravity-chrome-bridge"
+version = "0.2.1"
+edition = "2021"
+description = "Native Rust MCP server and local WebSocket hub bridging Antigravity to Google Chrome"
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+futures-util = "0.3"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.26"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
