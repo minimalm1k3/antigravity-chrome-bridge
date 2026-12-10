@@ -1,38 +1,58 @@
+param(
+    [switch]$BuildFromSource
+)
+
 $ErrorActionPreference = "Stop"
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $pluginSrc = Join-Path $repoRoot "plugin"
+$prebuiltExe = Join-Path $repoRoot "bin\antigravity-chrome-bridge.exe"
+$releaseExe = Join-Path $repoRoot "target\release\antigravity-chrome-bridge.exe"
 $pluginDest = Join-Path $env:USERPROFILE ".gemini\config\plugins\chrome-bridge"
 $binDestDir = Join-Path $pluginDest "bin"
 $exeDest = Join-Path $binDestDir "antigravity-chrome-bridge.exe"
 
-# Ensure Cargo and LLVM-MinGW are on PATH if installed in standard WinGet/Rustup locations
-$cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
-if (Test-Path $cargoBin) {
-    $env:PATH = "$cargoBin;$env:PATH"
-}
-$llvmPkg = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Directory -Filter "MartinStorsjo.LLVM-MinGW*" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($llvmPkg) {
-    $dlltool = Get-ChildItem $llvmPkg.FullName -Filter "dlltool.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($dlltool) {
-        $env:PATH = "$($dlltool.DirectoryName);$env:PATH"
-    }
-}
+$exeSrc = $null
 
-Write-Host "[1/4] Building release binary (cargo build --release)..."
-Push-Location $repoRoot
-try {
-    cargo build --release
-    if ($LASTEXITCODE -ne 0) {
-        throw "cargo build --release failed with exit code $LASTEXITCODE"
+if ($BuildFromSource) {
+    # Developer mode: compile from Rust source and refresh prebuilt bin/
+    $cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
+    if (Test-Path $cargoBin) {
+        $env:PATH = "$cargoBin;$env:PATH"
     }
-} finally {
-    Pop-Location
-}
+    $llvmPkg = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Directory -Filter "MartinStorsjo.LLVM-MinGW*" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($llvmPkg) {
+        $dlltool = Get-ChildItem $llvmPkg.FullName -Filter "dlltool.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($dlltool) {
+            $env:PATH = "$($dlltool.DirectoryName);$env:PATH"
+        }
+    }
 
-$exeSrc = Join-Path $repoRoot "target\release\antigravity-chrome-bridge.exe"
-if (-not (Test-Path $exeSrc)) {
-    throw "Release binary not found at $exeSrc"
+    Write-Host "[1/4] Building stripped release binary (cargo build --release)..."
+    Push-Location $repoRoot
+    try {
+        cargo build --release
+        if ($LASTEXITCODE -ne 0) {
+            throw "cargo build --release failed with exit code $LASTEXITCODE"
+        }
+    } finally {
+        Pop-Location
+    }
+    New-Item -ItemType Directory -Force -Path (Join-Path $repoRoot "bin") | Out-Null
+    Copy-Item -Force $releaseExe $prebuiltExe
+    $exeSrc = $prebuiltExe
+} elseif (Test-Path $prebuiltExe) {
+    Write-Host "[1/4] Using prebuilt native binary (no Rust required): $prebuiltExe"
+    $exeSrc = $prebuiltExe
+} elseif (Test-Path $releaseExe) {
+    Write-Host "[1/4] Using local release binary: $releaseExe"
+    $exeSrc = $releaseExe
+} else {
+    Write-Host "[1/4] Downloading prebuilt binary from latest GitHub Release..."
+    New-Item -ItemType Directory -Force -Path (Join-Path $repoRoot "bin") | Out-Null
+    $downloadUrl = "https://github.com/minimalm1k3/antigravity-chrome-bridge/releases/latest/download/antigravity-chrome-bridge-win-x64.exe"
+    Invoke-WebRequest -Uri $downloadUrl -OutFile $prebuiltExe -UseBasicParsing
+    $exeSrc = $prebuiltExe
 }
 
 Write-Host "[2/4] Stopping any running antigravity-chrome-bridge hub before updating binary..."

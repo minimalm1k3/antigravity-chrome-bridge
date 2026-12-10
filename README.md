@@ -2,14 +2,55 @@
 
 Control your **real, everyday Google Chrome browser** directly from **Google Antigravity** — keeping all your open tabs, cookies, profiles, and existing logins intact, without launching a separate headless browser or changing Chrome startup flags.
 
-Built as a **single native Rust binary** (`antigravity-chrome-bridge.exe`) bundled inside an Antigravity plugin (`chrome-bridge`) paired with a lightweight **Manifest V3 Chrome Extension**.
+Ships with a **prebuilt native Windows binary** (`bin/antigravity-chrome-bridge.exe` — **no Rust, Python, or Node.js required**) packaged as an Antigravity plugin (`chrome-bridge`) + lightweight **Manifest V3 Chrome Extension**.
+
+---
+
+## Quick Install (Windows — No Compilation Required)
+
+### Prerequisites
+- **Google Chrome** (116+)
+- **Google Antigravity**
+
+### Step 1 — Download & Run Installer
+
+Download the latest release ZIP from **[Releases](https://github.com/minimalm1k3/antigravity-chrome-bridge/releases/latest)** (or click **Code → Download ZIP** / `git clone`), unpack it, and either:
+
+- **Double-click `install.bat`**, or
+- Run in PowerShell:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts/install-plugin.ps1
+  ```
+
+This installs the prebuilt native binary and plugin bundle directly into `%USERPROFILE%\.gemini\config\plugins\chrome-bridge\` and starts the local Hub automatically. Antigravity discovers the plugin live — no manual config edits needed.
+
+### Step 2 — Load the Chrome Extension
+
+1. Open `chrome://extensions` in Google Chrome.
+2. Turn on **Developer mode** (top-right toggle).
+3. Click **Load unpacked** and select the `extension/` folder.
+4. Pin **Antigravity Chrome Bridge** in your Chrome toolbar.
+
+Within ~1 second, the extension **automatically pairs** with the local Hub and its badge turns green (**`ON`**) — no manual token copy-paste needed.
+
+> **Manual pairing fallback:** Click **Auto-Pair** in the extension popup anytime, or run `%USERPROFILE%\.gemini\config\plugins\chrome-bridge\bin\antigravity-chrome-bridge.exe token` to view/paste the token manually.
+
+---
+
+## Быстрая установка (Windows — без установки Rust и сборки)
+
+1. Скачайте архив из **[Releases](https://github.com/minimalm1k3/antigravity-chrome-bridge/releases/latest)** (или **Code → Download ZIP**) и распакуйте в удобную папку.
+2. Запустите **`install.bat`** двойным кликом (или в PowerShell: `powershell -ExecutionPolicy Bypass -File scripts/install-plugin.ps1`).
+   Готовый `.exe` и плагин `chrome-bridge` автоматически установятся в Antigravity и запустят локальный хаб.
+3. В Google Chrome откройте `chrome://extensions`, включите **Режим разработчика**, нажмите **Загрузить распакованное расширение** и выберите папку `extension/`.
+4. Готово — расширение **само получит токен** и загорится зелёным бейджем **`ON`**. Плагин подхватится в Antigravity автоматически.
 
 ---
 
 ## Features
 
 - **Real Chrome, Real Sessions:** Works directly in your daily Chrome window with your existing tabs and logins.
-- **Zero-Copy Auto-Pairing:** Load the extension in Chrome and it automatically pairs with the local Rust Hub (protected by Chrome's unspoofable `Origin: chrome-extension://` + custom header checks). Manual token fallback and `AGY_CHROME_BRIDGE_DISABLE_AUTOPAIR=1` are also supported.
+- **Zero-Copy Auto-Pairing:** Automatically pairs with the local Rust Hub via Chrome's unspoofable `Origin: chrome-extension://` + `X-Antigravity-Bridge` header check (disable with `AGY_CHROME_BRIDGE_DISABLE_AUTOPAIR=1` if you want manual-only pairing).
 - **Quiet Hybrid Engine:** Uses standard Chrome Extension APIs (`chrome.tabs`, `chrome.scripting`) by default — no persistent yellow debugging infobar. Escalates to on-demand `chrome.debugger` (CDP) only when needed (strict-CSP `chrome_evaluate`, `trusted: true` clicks/typing, full-page/background screenshots, console/network capture) and **auto-detaches in 1.5s** after finishing.
 - **Built-in Browser-Agent Ergonomics:**
   - Compact 1-line-per-element `chrome_get_page_state` snapshots across top-level DOM, open Shadow DOM, and non-blocked iframes (with SVG/CSS noise filtered out).
@@ -22,75 +63,7 @@ Built as a **single native Rust binary** (`antigravity-chrome-bridge.exe`) bundl
 - **User Safety Controls:**
   - Instant **Pause / Resume** (in popup & floating active-tab pill) immediately aborts in-flight commands, detaches CDP, and clears overlays.
   - **All Tabs** (default) or **Allowed Tabs Only** mode toggle.
-  - Configurable **Blocked Domains** list (with built-in protection for `chrome://`, `chrome-extension://`, Chrome Web Store, `blob:`, `filesystem:`, and automatic tab title/URL redaction + post-redirect blocking).
-
----
-
-## Installation (Windows)
-
-### Prerequisites
-
-- **Google Chrome** (116+)
-- **Google Antigravity**
-- **Rust toolchain** (only needed to compile from source):
-  - Fastest lightweight setup without Visual Studio Build Tools:
-    ```powershell
-    winget install --id Rustlang.Rustup -e
-    winget install --id MartinStorsjo.LLVM-MinGW.MSVCRT -e
-    rustup toolchain install stable-x86_64-pc-windows-gnullvm --profile minimal
-    rustup default stable-x86_64-pc-windows-gnullvm
-    ```
-  - *(Or standard MSVC Rust if you already have Visual Studio C++ Build Tools installed.)*
-
-### Step 1 — Clone & Install the Antigravity Plugin
-
-```powershell
-git clone https://github.com/minimalm1k3/antigravity-chrome-bridge.git
-cd antigravity-chrome-bridge
-powershell -ExecutionPolicy Bypass -File scripts/install-plugin.ps1
-```
-
-This script:
-1. Compiles the release binary (`target/release/antigravity-chrome-bridge.exe`).
-2. Installs the complete plugin bundle (`plugin.json`, `mcp_config.json`, `agents/chrome-browser.md`, `rules/AGENTS.md`, `skills/chrome-bridge/SKILL.md`, `assets/logo.svg`, and `bin/antigravity-chrome-bridge.exe`) into `%USERPROFILE%\.gemini\config\plugins\chrome-bridge\`.
-3. Initializes your local 256-bit auth token (`%LOCALAPPDATA%\antigravity-chrome-bridge\auth.json`) and starts the background Hub so Chrome can Auto-Pair immediately.
-
-Antigravity discovers the plugin automatically (no manual config edits required).
-
-### Step 2 — Load the Chrome Extension
-
-1. Open `chrome://extensions` in Google Chrome.
-2. Enable **Developer mode** (top-right toggle).
-3. Click **Load unpacked** and select the `extension/` folder inside this repository.
-4. Pin **Antigravity Chrome Bridge** in your Chrome toolbar.
-
-Within ~1 second, the extension **automatically pairs** with the local Hub and its badge turns green (**`ON`**).
-
-> **Manual pairing fallback:** If Auto-Pair didn't run (for example, if you set `AGY_CHROME_BRIDGE_DISABLE_AUTOPAIR=1` or changed the port), click **Auto-Pair** in the extension popup, or run:
-> ```powershell
-> %USERPROFILE%\.gemini\config\plugins\chrome-bridge\bin\antigravity-chrome-bridge.exe token
-> ```
-> and paste the printed token into the extension popup.
-
----
-
-## Установка (кратко на русском)
-
-1. Установите Rust (если ещё не установлен):
-   ```powershell
-   winget install --id Rustlang.Rustup -e
-   winget install --id MartinStorsjo.LLVM-MinGW.MSVCRT -e
-   rustup toolchain install stable-x86_64-pc-windows-gnullvm --profile minimal
-   rustup default stable-x86_64-pc-windows-gnullvm
-   ```
-2. Клонируйте репозиторий и запустите установщик плагина:
-   ```powershell
-   git clone https://github.com/minimalm1k3/antigravity-chrome-bridge.git
-   cd antigravity-chrome-bridge
-   powershell -ExecutionPolicy Bypass -File scripts/install-plugin.ps1
-   ```
-3. В Google Chrome откройте `chrome://extensions`, включите **Режим разработчика**, нажмите **Загрузить распакованное расширение** и выберите папку `extension/`.
-4. Готово — расширение **само получит токен у локального хаба** и загорится зелёным бейджем **`ON`**. Плагин подхватится в Antigravity автоматически.
+  - Configurable **Blocked Domains** list (built-in protection for `chrome://`, `chrome-extension://`, Chrome Web Store, `blob:`, `filesystem:`, automatic tab redaction, and post-redirect blocking).
 
 ---
 
@@ -140,13 +113,20 @@ Antigravity Chat N ──(stdio MCP)──► antigravity-chrome-bridge.exe mcp 
 - `/ws/client` rejects any request containing an `Origin` header and requires `Authorization: Bearer <token>`.
 - Set `AGY_CHROME_BRIDGE_DISABLE_AUTOPAIR=1` to disable `/pair` and enforce manual-only token pairing.
 
-## Running Tests
+---
+
+## Building From Source (For Developers Only)
+
+Only needed if you modify the Rust source code:
 
 ```powershell
-# Rust unit, WebSocket hub integration, and MCP E2E tests
+# Compile stripped release binary, update bin/, and reinstall plugin
+powershell -ExecutionPolicy Bypass -File scripts/install-plugin.ps1 -BuildFromSource
+
+# Run Rust unit, WebSocket hub integration, and MCP E2E tests
 cargo test
 
-# Chrome extension logic, Shadow DOM, Set-of-Marks, Auto-Pair, and popup CSP tests (headless Chrome)
+# Run Chrome extension tests in headless Chrome
 powershell -ExecutionPolicy Bypass -File extension/tests/run_headless_tests.ps1
 ```
 
