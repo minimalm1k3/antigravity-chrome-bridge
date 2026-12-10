@@ -598,3 +598,40 @@ async fn pair_endpoint_rejects_web_origin_and_missing_header_and_returns_token_f
 
     let _ = hub.shutdown_tx.send(());
 }
+
+#[tokio::test]
+async fn extension_ws_authenticates_via_first_frame_auth_message_without_query_token() {
+    let hub = spawn_test_hub().await;
+    let url = format!("ws://{}/ws/extension", hub.addr);
+    let mut ext = connect_ws(&url, Some("chrome-extension://abcdefghijklmnop"), None)
+        .await
+        .expect("upgrade without query token should await first Auth frame");
+
+    ext.send(Message::Text(
+        serde_json::to_string(&ExtToHub::Auth {
+            token: TEST_TOKEN.to_string(),
+        })
+        .unwrap()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    ext.send(Message::Text(
+        serde_json::to_string(&ExtToHub::Hello {
+            extension_version: "0.2.1".into(),
+            paused: false,
+            access_mode: "all".into(),
+            cdp_mode: "hybrid".into(),
+        })
+        .unwrap()
+        .into(),
+    ))
+    .await
+    .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let health = check_health(hub.addr.port()).await.unwrap();
+    assert!(health.extension_connected, "first-frame Auth + Hello must mark extension connected");
+
+    let _ = hub.shutdown_tx.send(());
+}

@@ -406,6 +406,19 @@
       assert(doc.getElementById('auto-pair-btn') !== null, 'popup.html must have #auto-pair-btn');
     });
 
+    await test('v0.2.2: extension WS URL omits token query param and isHubReachable silently handles offline hub', async () => {
+      const { buildExtensionWsUrl, isHubReachable } = await import('../shared/state.js');
+      const wsUrl = buildExtensionWsUrl(9224);
+      assertEq(wsUrl, 'ws://127.0.0.1:9224/ws/extension');
+      assert(!wsUrl.includes('token='), 'WS URL must never expose token in query string');
+
+      const offline = await isHubReachable(9224, async () => { throw new TypeError('Failed to fetch'); });
+      assertEq(offline, false, 'offline hub must return false without throwing');
+
+      const online = await isHubReachable(9224, async () => ({ ok: true, json: async () => ({ status: 'ok' }) }));
+      assertEq(online, true, 'online hub must return true');
+    });
+
     const failed = results.filter(r => !r.ok);
     const status = failed.length === 0 ? 'PASS' : 'FAIL';
     const text = results

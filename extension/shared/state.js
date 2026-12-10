@@ -23,6 +23,33 @@ export function parseBlockedDomainsInput(text) {
     .filter(Boolean);
 }
 
+export function buildExtensionWsUrl(port) {
+  const p = Number(port) > 0 ? Number(port) : DEFAULT_SETTINGS.port;
+  return `ws://127.0.0.1:${p}/ws/extension`;
+}
+
+export async function isHubReachable(port, fetchFn = fetch) {
+  const p = Number(port) > 0 ? Number(port) : DEFAULT_SETTINGS.port;
+  try {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 800) : null;
+    try {
+      const resp = await fetchFn(`http://127.0.0.1:${p}/health`, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller ? controller.signal : undefined,
+      });
+      if (!resp || !resp.ok) return false;
+      const data = await resp.json();
+      return Boolean(data && data.status === 'ok');
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  } catch (_) {
+    return false;
+  }
+}
+
 export async function requestAutoPairToken(port, fetchFn = fetch) {
   const p = Number(port) > 0 ? Number(port) : DEFAULT_SETTINGS.port;
   const resp = await fetchFn(`http://127.0.0.1:${p}/pair`, {

@@ -1,4 +1,4 @@
-import { loadSettings, saveSettings, appendActivity, getActivityLog, requestAutoPairToken } from '../shared/state.js';
+import { loadSettings, saveSettings, appendActivity, getActivityLog, requestAutoPairToken, buildExtensionWsUrl, isHubReachable } from '../shared/state.js';
 import { isUrlBlocked } from '../shared/blocklist.js';
 import { executeTool, hideAllOverlays, hideTabOverlay } from './dom_actions.js';
 import { detachAll as detachAllCdp, detachTab, setAlwaysCdpMode } from './cdp.js';
@@ -103,17 +103,6 @@ async function tryAutoPair(port) {
 
 async function connectWebSocket(forceReconnect = false) {
   let s = await getSettings();
-  if (!s.token || !s.token.trim()) {
-    const paired = await tryAutoPair(s.port);
-    if (paired && paired.token) {
-      s = paired;
-    } else {
-      wsConnected = false;
-      await updateBadge('OFF');
-      scheduleReconnect();
-      return;
-    }
-  }
 
   if (ws) {
     if (!forceReconnect && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
@@ -129,7 +118,30 @@ async function connectWebSocket(forceReconnect = false) {
   }
 
   clearTimers();
-  const url = `ws://127.0.0.1:${s.port}/ws/extension?token=${encodeURIComponent(s.token.trim())}`;
+
+  // Probe /health silently before creating a WebSocket so Chrome does not log noisy
+  // ERR_CONNECTION_REFUSED errors on chrome://extensions while Antigravity/Hub is offline.
+  const reachable = await isHubReachable(s.port);
+  if (!reachable) {
+    wsConnected = false;
+    await updateBadge('OFF');
+    scheduleReconnect();
+    return;
+  }
+
+  if (!s.token || !s.token.trim()) {
+    const paired = await tryAutoPair(s.port);
+    if (paired && paired.token) {
+      s = paired;
+    } else {
+      wsConnected = false;
+      await updateBadge('OFF');
+      scheduleReconnect();
+      return;
+    }
+  }
+
+  const url = buildExtensionWsUrl(s.port);
 
   try {
     const sock = new WebSocket(url);
@@ -141,9 +153,14 @@ async function connectWebSocket(forceReconnect = false) {
       backoffIndex = 0;
       const manifest = chrome.runtime.getManifest();
       const latest = await getSettings();
+      // Authenticate via first WebSocket message instead of URL query string (keeps token out of logs)
+      sendWs({
+        type: 'auth',
+        token: latest.token.trim(),
+      });
       sendWs({
         type: 'hello',
-        extension_version: manifest.version || '0.1.0',
+        extension_version: manifest.version || '0.2.1',
         paused: Boolean(latest.paused),
         access_mode: latest.accessMode,
         cdp_mode: latest.cdpMode,
