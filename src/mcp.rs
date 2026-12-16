@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
@@ -14,8 +15,10 @@ use uuid::Uuid;
 
 use crate::config::VERSION;
 use crate::protocol::{BridgeError, BridgeErrorCode, ClientToHub, HubToClient};
-use crate::spawn::ensure_hub_running;
+use crate::spawn::{check_health, ensure_hub_running};
 use crate::tools::{compute_tool_timeout_ms, format_tool_error, format_tool_result, is_known_tool, tool_definitions};
+
+pub const DEFAULT_HUB_WATCHDOG_INTERVAL: Duration = Duration::from_secs(5);
 
 type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -66,6 +69,21 @@ impl HubClient {
             }
         }
         Ok(self.stream.as_mut().unwrap())
+    }
+
+    async fn check_and_keep_alive(&mut self) {
+        if let Some(ws) = self.stream.as_mut() {
+            let ping_ok = ws.send(Message::Ping(Vec::new().into())).await.is_ok();
+            let health_ok = ping_ok && check_health(self.port).await.is_some();
+            if health_ok {
+                return;
+            }
+            warn!("Hub watchdog detected dead or unreachable Hub; reconnecting");
+            self.stream = None;
+        }
+        if let Err(e) = self.ensure_connected().await {
+            debug!("Hub watchdog reconnect attempt failed: {}", e);
+        }
     }
 
     async fn send_and_recv(&mut self, msg: ClientToHub) -> Result<HubToClient> {
@@ -140,8 +158,8 @@ where
 }
 
 pub async fn serve_mcp_io_with_respawn<R, W>(
-    mut reader: R,
-    mut writer: W,
+    reader: R,
+    writer: W,
     hub_port: u16,
     token: String,
     respawn_cfg: Option<(PathBuf, PathBuf)>,
@@ -150,16 +168,56 @@ where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    let watchdog = respawn_cfg
+        .as_ref()
+        .map(|_| DEFAULT_HUB_WATCHDOG_INTERVAL);
+    serve_mcp_io_with_watchdog(reader, writer, hub_port, token, respawn_cfg, watchdog).await
+}
+
+pub async fn serve_mcp_io_with_watchdog<R, W>(
+    reader: R,
+    mut writer: W,
+    hub_port: u16,
+    token: String,
+    respawn_cfg: Option<(PathBuf, PathBuf)>,
+    watchdog_interval: Option<Duration>,
+) -> Result<()>
+where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     let mut hub = HubClient::new(hub_port, token, respawn_cfg);
-    let mut line = String::new();
+    // Eagerly connect so the Hub registers clients >= 1 immediately and never idle-exits
+    // while Antigravity is running.
+    if watchdog_interval.is_some() {
+        let _ = hub.ensure_connected().await;
+    }
+
+    let mut lines = reader.lines();
+    let mut ticker = watchdog_interval.map(|d| {
+        let mut t = tokio::time::interval(d);
+        t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        t
+    });
 
     loop {
-        line.clear();
-        let n = reader.read_line(&mut line).await?;
-        if n == 0 {
+        let next_line = match ticker.as_mut() {
+            Some(t) => {
+                tokio::select! {
+                    res = lines.next_line() => res?,
+                    _ = t.tick() => {
+                        hub.check_and_keep_alive().await;
+                        continue;
+                    }
+                }
+            }
+            None => lines.next_line().await?,
+        };
+
+        let Some(line) = next_line else {
             debug!("MCP stdin EOF; exiting");
             break;
-        }
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;

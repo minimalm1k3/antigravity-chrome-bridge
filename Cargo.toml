@@ -1,6 +1,6 @@
 [package]
 name = "antigravity-chrome-bridge"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "Native Rust MCP server and local WebSocket hub bridging Antigravity to Google Chrome"
 

@@ -484,3 +484,85 @@ fn compact_page_state_formatter_renders_one_line_per_element() {
     assert!(txt.contains("## Visible Text\nHello page body"), "missing visible text section: {}", txt);
     assert!(txt.lines().count() < 20, "compact format should be under 20 lines, got {}", txt.lines().count());
 }
+
+#[tokio::test]
+async fn mcp_eagerly_connects_and_watchdog_respawns_killed_hub_while_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let free_port = probe.local_addr().unwrap().port();
+    drop(probe);
+
+    let auth = load_or_create_auth(dir.path(), Some(free_port)).unwrap();
+    let exe = std::path::PathBuf::from(env!("CARGO_BIN_EXE_antigravity-chrome-bridge"));
+
+    let (_client_in, server_in) = tokio::io::duplex(64 * 1024);
+    let (server_out, _client_out) = tokio::io::duplex(64 * 1024);
+
+    // Keep stdin open and completely idle (zero MCP requests sent)
+    let srv = tokio::spawn(antigravity_chrome_bridge::mcp::serve_mcp_io_with_watchdog(
+        BufReader::new(server_in),
+        server_out,
+        free_port,
+        auth.token.clone(),
+        Some((dir.path().to_path_buf(), exe.clone())),
+        Some(Duration::from_millis(200)),
+    ));
+
+    // 1. Even with ZERO tool calls, mcp must eagerly start & connect to Hub (clients >= 1)
+    let mut initial_health = None;
+    for _ in 0..40 {
+        if let Some(h) = antigravity_chrome_bridge::spawn::check_health(free_port).await {
+            if h.clients >= 1 {
+                initial_health = Some(h);
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        initial_health.is_some(),
+        "mcp must eagerly start Hub and hold an active /ws/client connection while idle"
+    );
+
+    let pid1 = antigravity_chrome_bridge::config::read_hub_pid(dir.path())
+        .expect("hub.pid should exist")
+        .pid;
+
+    // 2. Kill the Hub externally while mcp remains completely idle
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid1.to_string(), "/F"])
+            .output();
+    }
+
+    // 3. Watchdog must automatically respawn Hub and reconnect (clients >= 1, new PID)
+    let mut recovered = false;
+    for _ in 0..60 {
+        if let Some(h) = antigravity_chrome_bridge::spawn::check_health(free_port).await {
+            if let Some(info) = antigravity_chrome_bridge::config::read_hub_pid(dir.path()) {
+                if info.pid != pid1 && h.clients >= 1 {
+                    recovered = true;
+                    break;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        recovered,
+        "mcp watchdog must automatically respawn a killed Hub and reconnect even with zero MCP tool calls"
+    );
+
+    drop(_client_in);
+    let _ = tokio::time::timeout(Duration::from_secs(2), srv).await;
+
+    if let Some(pid_info) = antigravity_chrome_bridge::config::read_hub_pid(dir.path()) {
+        #[cfg(windows)]
+        {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/PID", &pid_info.pid.to_string(), "/F"])
+                .output();
+        }
+    }
+}
